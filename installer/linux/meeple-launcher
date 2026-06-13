@@ -1,0 +1,49 @@
+#!/bin/bash
+# MeepleMind launcher — starts the web server and opens the browser.
+
+BINARY="/usr/local/bin/meeple"
+WORKSPACE="$HOME/Documents/MeepleMind"
+SHARE="/usr/local/share/meeple"
+PORT=8080
+
+if [ ! -f "$BINARY" ]; then
+    zenity --error --text="MeepleMind binary not found at $BINARY. Please reinstall." 2>/dev/null \
+        || echo "MeepleMind binary not found at $BINARY. Please reinstall." >&2
+    exit 1
+fi
+
+# First-run workspace setup
+mkdir -p "$WORKSPACE/scripts/lib" "$WORKSPACE/sessions" "$WORKSPACE/knowledge"
+if [ ! -f "$WORKSPACE/scripts/azul_logic.lua" ]; then
+    cp -rn "$SHARE/scripts/." "$WORKSPACE/scripts/" 2>/dev/null || true
+fi
+if [ -d "$SHARE/knowledge" ]; then
+    cp -rn "$SHARE/knowledge/." "$WORKSPACE/knowledge/" 2>/dev/null || true
+fi
+
+cd "$WORKSPACE"
+
+# Start meeple server in background
+"$BINARY" \
+    --path "$WORKSPACE/scripts/" \
+    --sessions "$WORKSPACE/sessions/" \
+    "$@" &
+MEEPLE_PID=$!
+
+# Wait for server to be ready (up to 5 seconds)
+for i in $(seq 1 10); do
+    if curl -sf "http://localhost:$PORT/" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.5
+done
+
+# Open browser
+if command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "http://localhost:$PORT/"
+elif command -v gnome-open >/dev/null 2>&1; then
+    gnome-open "http://localhost:$PORT/"
+fi
+
+# Wait for server to exit
+wait "$MEEPLE_PID"

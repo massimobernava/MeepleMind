@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=MeepleMind
+Comment=Board game design and balance testing with LLM agents
+Exec=meeple-launcher
+Icon=applications-games
+Terminal=false
+Categories=Game;Development;

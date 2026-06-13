@@ -1,0 +1,250 @@
+name: Build Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g. v1.0.0)'
+        required: true
+        default: 'v0.1.0'
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux
+          - os: macos-latest
+            name: macos
+          - os: windows-latest
+            name: windows
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── Linux ────────────────────────────────────────────────────────────────
+      - name: Install deps (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y \
+            libluajit-5.1-dev \
+            libcurl4-openssl-dev \
+            libasio-dev \
+            dpkg-dev
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc)
+
+      - name: Package (Linux .deb)
+        if: runner.os == 'Linux'
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          VERSION_NUM="${VERSION#v}"
+          DEB=meeple_${VERSION_NUM}_amd64
+
+          mkdir -p $DEB/usr/local/bin
+          mkdir -p $DEB/usr/local/share/meeple/scripts/lib
+          mkdir -p $DEB/usr/local/share/meeple/knowledge
+          mkdir -p $DEB/usr/share/applications
+          mkdir -p $DEB/DEBIAN
+
+          cp build/meeple                    $DEB/usr/local/bin/
+          cp installer/linux/meeple-launcher $DEB/usr/local/bin/
+          chmod +x $DEB/usr/local/bin/meeple-launcher
+          cp -r scripts/.                    $DEB/usr/local/share/meeple/scripts/
+          [ -d knowledge ] && cp -r knowledge/. $DEB/usr/local/share/meeple/knowledge/
+
+          cp installer/linux/meeple.desktop  $DEB/usr/share/applications/
+
+          cat > $DEB/DEBIAN/control << EOF
+          Package: meeple
+          Version: ${VERSION_NUM}
+          Architecture: amd64
+          Maintainer: MeepleMind <noreply@meeple.local>
+          Depends: libluajit-5.1-2, libcurl4
+          Description: Board game design and balance testing with LLM agents
+           MeepleMind is a web-based multi-agent AI system for designing and
+           balance-testing board games. Open http://localhost:8080 in your browser.
+          EOF
+
+          cat > $DEB/DEBIAN/postinst << 'POSTINST'
+          #!/bin/bash
+          set -e
+          REAL_USER="${SUDO_USER:-$USER}"
+          if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then exit 0; fi
+          USER_HOME=$(eval echo "~$REAL_USER")
+          WORKSPACE="$USER_HOME/Documents/MeepleMind"
+          SRC="/usr/local/share/meeple"
+          mkdir -p "$WORKSPACE/scripts/lib" "$WORKSPACE/sessions" "$WORKSPACE/knowledge"
+          [ ! -f "$WORKSPACE/scripts/azul_logic.lua" ] && \
+            cp -rn "$SRC/scripts/." "$WORKSPACE/scripts/" 2>/dev/null || true
+          [ -d "$SRC/knowledge" ] && \
+            cp -rn "$SRC/knowledge/." "$WORKSPACE/knowledge/" 2>/dev/null || true
+          chown -R "$REAL_USER" "$WORKSPACE"
+          exit 0
+          POSTINST
+          chmod 755 $DEB/DEBIAN/postinst
+
+          dpkg-deb --build $DEB
+          mv ${DEB}.deb meeple-linux.deb
+
+      - name: Upload (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: meeple-linux
+          path: meeple-linux.deb
+
+      # ── macOS ────────────────────────────────────────────────────────────────
+      - name: Install deps (macOS)
+        if: runner.os == 'macOS'
+        run: brew install luajit curl asio
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(sysctl -n hw.ncpu)
+
+      - name: Package (macOS .pkg)
+        if: runner.os == 'macOS'
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          VERSION_NUM="${VERSION#v}"
+
+          mkdir -p pkg_payload/usr/local/bin
+          mkdir -p pkg_payload/usr/local/share/meeple/scripts/lib
+          mkdir -p pkg_payload/usr/local/share/meeple/knowledge
+
+          cp build/meeple      pkg_payload/usr/local/bin/
+          cp -r scripts/.      pkg_payload/usr/local/share/meeple/scripts/
+          [ -d knowledge ] && cp -r knowledge/. pkg_payload/usr/local/share/meeple/knowledge/
+
+          pkgbuild \
+            --root pkg_payload \
+            --install-location / \
+            --scripts installer/macos/scripts \
+            --identifier com.meeple.app \
+            --version "$VERSION_NUM" \
+            MeepleMind.pkg
+
+          productbuild \
+            --distribution installer/macos/distribution.xml \
+            --package-path . \
+            --resources installer/macos \
+            meeple-macos.pkg
+
+      - name: Upload (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: meeple-macos
+          path: meeple-macos.pkg
+
+      # ── Windows (MSYS2 + NSIS) ───────────────────────────────────────────────
+      - name: Setup MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-luajit
+            mingw-w64-x86_64-curl-winssl
+            mingw-w64-x86_64-asio
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j$(nproc)
+
+      - name: Install NSIS (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: choco install nsis --yes --no-progress
+
+      - name: Copy runtime DLLs (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          ldd build/meeple.exe \
+            | grep '/mingw64/bin' \
+            | awk '{print $3}' \
+            | xargs -I{} cp {} installer/windows/
+
+      - name: Package (Windows .exe installer)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $VERSION = "${{ github.event.inputs.version }}".TrimStart("v")
+
+          Copy-Item build\meeple.exe                    installer\windows\
+          Copy-Item -Recurse scripts                    installer\windows\scripts   -Force
+          if (Test-Path knowledge) {
+            Copy-Item -Recurse knowledge               installer\windows\knowledge  -Force
+          }
+          Copy-Item LICENSE                             installer\windows\           -Force
+
+          (Get-Content installer\windows\setup.nsi) `
+            -replace 'MEEPLE_VERSION', $VERSION |
+            Set-Content installer\windows\setup.nsi
+
+          & "C:\Program Files (x86)\NSIS\makensis.exe" installer\windows\setup.nsi
+          Move-Item "installer\windows\MeepleMind-Setup.exe" "meeple-windows-setup.exe"
+
+      - name: Upload (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: meeple-windows
+          path: meeple-windows-setup.exe
+
+  # ── Draft release ─────────────────────────────────────────────────────────
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create tag and draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag "$VERSION" HEAD
+          git push origin "$VERSION"
+          gh release create "$VERSION" \
+            --title "MeepleMind $VERSION" \
+            --draft \
+            --generate-notes \
+            artifacts/meeple-linux/meeple-linux.deb \
+            artifacts/meeple-macos/meeple-macos.pkg \
+            artifacts/meeple-windows/meeple-windows-setup.exe

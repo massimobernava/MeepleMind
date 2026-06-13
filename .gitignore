@@ -1,0 +1,31 @@
+# Build output
+build/
+
+# Runtime config (may contain API keys)
+meeple_settings.json
+
+# Runtime files
+meeple_debug.log
+design_history.json
+designer_profile.json
+
+# Game session logs (personal data)
+sessions/*.jsonl
+
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# IDE language server cache
+.cache/
+
+# Claude Code local settings (contain personal absolute paths)
+.claude/
+
+# Generated game files
+*_rules.md

@@ -1,0 +1,29 @@
+#!/bin/bash
+set -e
+
+REAL_USER="${SUDO_USER:-$USER}"
+if [ -z "$REAL_USER" ] || [ "$REAL_USER" = "root" ]; then exit 0; fi
+
+USER_HOME=$(eval echo "~$REAL_USER")
+WORKSPACE="$USER_HOME/Documents/MeepleMind"
+SHARE="/usr/local/share/meeple"
+
+mkdir -p "$WORKSPACE/scripts/lib" "$WORKSPACE/sessions" "$WORKSPACE/knowledge"
+
+if [ ! -f "$WORKSPACE/scripts/azul_logic.lua" ]; then
+    cp -rn "$SHARE/scripts/." "$WORKSPACE/scripts/" 2>/dev/null || true
+fi
+if [ -d "$SHARE/knowledge" ]; then
+    cp -rn "$SHARE/knowledge/." "$WORKSPACE/knowledge/" 2>/dev/null || true
+fi
+
+chown -R "$REAL_USER" "$WORKSPACE"
+
+# Add /usr/local/bin to PATH in shell profiles if needed
+for PROFILE in "$USER_HOME/.zprofile" "$USER_HOME/.bash_profile"; do
+    if [ -f "$PROFILE" ] && ! grep -q '/usr/local/bin' "$PROFILE" 2>/dev/null; then
+        echo 'export PATH="/usr/local/bin:$PATH"' >> "$PROFILE"
+    fi
+done
+
+exit 0

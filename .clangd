@@ -1,0 +1,5 @@
+CompileFlags:
+  Add:
+    - -I./vendor
+    - -I./src
+    - -std=c++17
