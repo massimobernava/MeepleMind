@@ -16,6 +16,8 @@
 
 Inspired by [Claude Code](https://claude.ai/code). All game logic lives in Lua scripts. No Python required.
 
+![MeepleMind — Azul session with HTML board renderer](assets/screenshot_azul.png)
+
 ---
 
 ## How It Works
